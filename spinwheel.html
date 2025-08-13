@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>One-Time Spin Wheel (final)</title>
+<style>
+  :root{--bg:#f3f6f9}
+  body{
+    margin:0;
+    min-height:100vh;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    background:var(--bg);
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+  }
+  .wrap{
+    width:920px;
+    max-width:95vw;
+    background:white;
+    border-radius:12px;
+    padding:20px;
+    box-shadow:0 10px 30px rgba(10,20,30,0.08);
+    display:grid;
+    grid-template-columns: 1fr 300px;
+    gap:20px;
+    align-items:start;
+  }
+
+  .left{
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+  }
+
+  canvas#wheel{
+    width:520px;
+    height:520px;
+    max-width:86vw;
+    max-height:86vw;
+    border-radius:50%;
+    background:linear-gradient(180deg,#fff 0%, #fafafa 100%);
+    box-shadow: 0 8px 30px rgba(20,30,50,0.08);
+    cursor:pointer;
+  }
+
+  .controls{
+    margin-top:12px;
+    display:flex;
+    gap:10px;
+    align-items:center;
+  }
+
+  button{
+    padding:10px 18px;
+    border-radius:8px;
+    border:0;
+    background:#2b8a3e;
+    color:#fff;
+    font-weight:600;
+    cursor:pointer;
+    box-shadow:0 6px 14px rgba(43,138,62,0.18);
+  }
+  button:disabled{ background:#8aa98b; cursor:not-allowed; box-shadow:none; }
+
+  .right{
+    padding:8px;
+  }
+  .panel{
+    background:#fff;
+    border-radius:8px;
+    padding:12px;
+    border:1px solid #eef2f6;
+    box-shadow:0 6px 18px rgba(10,20,30,0.03);
+  }
+  .panel h3{ margin:0 0 8px 0; font-size:16px; color:#243142 }
+  textarea{ width:100%; min-height:260px; resize:vertical; border-radius:6px; padding:10px; border:1px solid #e6eef5; font-family:inherit }
+  .note{ font-size:13px; color:#6b7885; margin-top:8px }
+
+  /* Winner popup */
+  .popup{
+    position:fixed;
+    left:50%;
+    top:50%;
+    transform:translate(-50%,-50%);
+    background:white;
+    border-radius:10px;
+    padding:20px 28px;
+    box-shadow:0 18px 60px rgba(10,20,30,0.35);
+    display:none;
+    z-index:9999;
+    text-align:center;
+    min-width:320px;
+  }
+  .popup h2{ margin:0 0 6px 0; color:#e6a800 }
+  .popup p{ font-size:28px; margin:6px 0 0 0; font-weight:700 }
+
+  /* small responsive */
+  @media (max-width:880px){
+    .wrap{ grid-template-columns: 1fr; }
+    .right{ order:2; }
+  }
+
+  /* Winner name displayed below wheel */
+  #lastWinner {
+    margin-top: 18px;
+    font-size: 22px;
+    font-weight: 700;
+    color: #2b8a3e;
+    min-height: 32px;
+  }
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <div class="left">
+    <canvas id="wheel" width="520" height="520" title="Click to spin"></canvas>
+    <div id="lastWinner"></div>
+    <div class="controls">
+      <button id="spinBtn">🎯 Spin</button>
+      <button id="resetBtn" style="background:#b33;box-shadow:0 6px 14px rgba(179,51,51,0.18)">Reset</button>
+      <div style="margin-left:12px;color:#556;font-size:14px">Click wheel or press Spin</div>
+    </div>
+  </div>
+
+  <div class="right">
+    <div class="panel">
+      <h3>Entries (one per line)</h3>
+      <textarea id="entries">Ali
+Beatriz
+Charles
+Diya
+Eric
+Fatima
+Gabriel
+Hanna</textarea>
+      <div class="note">Put your logo image in the same folder as this HTML and name it <strong>logo.png</strong>.</div>
+    </div>
+  </div>
+</div>
+
+<div class="popup" id="winnerPopup">
+  <h2>🎉 We have a winner! 🎉</h2>
+  <p id="winnerName"></p>
+</div>
+
+<!-- Audio for spin -->
+<audio id="spinAudio" src="spin-sound.mp3" preload="auto"></audio>
+
+<!-- confetti -->
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+
+<script>
+/*
+ Updated wheel:
+ - Spin sound added, plays once per spin
+ - Only one spin allowed until reset
+ - Last winner name shown below wheel
+ - Click spin or wheel to spin
+*/
+
+const canvas = document.getElementById('wheel');
+const ctx = canvas.getContext('2d', {alpha:false});
+const spinBtn = document.getElementById('spinBtn');
+const resetBtn = document.getElementById('resetBtn');
+const entriesArea = document.getElementById('entries');
+const popup = document.getElementById('winnerPopup');
+const winnerNameElem = document.getElementById('winnerName');
+const lastWinnerDiv = document.getElementById('lastWinner');
+const spinAudio = document.getElementById('spinAudio');
+
+let options = parseEntries();
+let colors = [
+  '#f44336','#e91e63','#9c27b0','#3f51b5','#2196f3','#03a9f4','#009688','#4caf50',
+  '#8bc34a','#ffeb3b','#ff9800','#ff5722','#795548'
+];
+
+const W = canvas.width, H = canvas.height;
+const cx = W/2, cy = H/2;
+const radius = Math.min(W,H)/2 - 20;
+let rotation = 0;    // current rotation in radians
+let spinning = false;
+let spunOnce = false; // one-time lock by default
+let winner = null;
+
+// Logo
+const logoImg = new Image();
+logoImg.src = 'logo.png';
+logoImg.onload = () => draw();
+
+function parseEntries(){
+  return entriesArea.value.split('\n').map(s=>s.trim()).filter(Boolean);
+}
+
+// Draw pointer (fixed at top)
+function drawPointer(){
+  ctx.save();
+  ctx.fillStyle = '#222';
+  // little triangle at top center
+  ctx.beginPath();
+  const topY = cy - radius - 12;
+  ctx.moveTo(cx - 18, topY + 28);
+  ctx.lineTo(cx + 18, topY + 28);
+  ctx.lineTo(cx, topY);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function draw(){
+  // background
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0,0,W,H);
+
+  options = parseEntries();
+  const n = options.length;
+  if(n === 0) return;
+
+  const sliceAngle = (2*Math.PI)/n;
+
+  // Draw wheel with rotation applied
+  ctx.save();
+  ctx.translate(cx,cy);
+  ctx.rotate(rotation);
+
+  for(let i=0;i<n;i++){
+    const start = i*sliceAngle;
+    const end = start + sliceAngle;
+
+    // sector
+    ctx.beginPath();
+    ctx.moveTo(0,0);
+    ctx.arc(0,0,radius, start, end);
+    ctx.closePath();
+    ctx.fillStyle = colors[i % colors.length];
+    ctx.fill();
+
+    // border
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Text (rotate to middle of slice, then draw text outward and keep upright)
+    ctx.save();
+    const mid = start + sliceAngle/2;
+    ctx.rotate(mid);
+    // measure and place text
+    ctx.translate(radius - 28, 0); // move outward from center
+    // keep text upright: rotate by +90deg if text would be upside down
+    ctx.rotate(Math.PI/2);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 18px Arial';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    // wrap long text if needed (simple)
+    const name = options[i];
+    const maxWidth = 110;
+    if(ctx.measureText(name).width <= maxWidth){
+      ctx.fillText(name, 0, 0);
+    } else {
+      // naive wrap: split in two lines at approx mid
+      const parts = name.split(' ');
+      if(parts.length===1){
+        // truncate
+        let short = name;
+        while(ctx.measureText(short + '...').width > maxWidth && short.length>3) short = short.slice(0,-1);
+        ctx.fillText(short+'...',0,-8);
+      } else {
+        const first = parts.slice(0, Math.ceil(parts.length/2)).join(' ');
+        const second = parts.slice(Math.ceil(parts.length/2)).join(' ');
+        ctx.fillText(first,0,-8);
+        ctx.fillText(second,0,8);
+      }
+    }
+    ctx.restore();
+  }
+
+  ctx.restore();
+
+  // inner white circle to create donut look (and space for logo)
+  ctx.beginPath();
+  ctx.fillStyle = '#fff';
+  ctx.arc(cx, cy, radius*0.45, 0, Math.PI*2);
+  ctx.fill();
+
+  // Logo (center)
+  if(logoImg.complete && logoImg.naturalWidth !== 0){
+    const logoSize = radius*0.6;
+    ctx.save();
+    // draw a circular clip around logo for neatness
+    ctx.beginPath();
+    ctx.arc(cx, cy, logoSize/2 + 4, 0, Math.PI*2);
+    ctx.closePath();
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.clip();
+    ctx.drawImage(logoImg, cx - logoSize/2, cy - logoSize/2, logoSize, logoSize);
+    ctx.restore();
+  } else {
+    // if no logo, draw a placeholder small circle
+    ctx.beginPath();
+    ctx.fillStyle = '#f2f4f7';
+    ctx.arc(cx,cy, radius*0.2, 0, Math.PI*2);
+    ctx.fill();
+  }
+
+  // draw pointer on top (after wheel)
+  drawPointer();
+}
+
+// Spin logic with correct alignment
+function getRandomInt(min, max){
+  return Math.floor(Math.random() * (max - min + 1)) + min;
+}
+
+function spinToRandom(){
+  if(spinning || spunOnce) return;
+  if(options.length === 0) return alert('Add at least one entry.');
+
+  spinning = true;
+  spunOnce = true; // lock one-time usage
+  spinBtn.disabled = true;
+
+  // play spin sound
+  if(spinAudio){
+    spinAudio.currentTime = 0;
+    spinAudio.play();
+  }
+
+  const n = options.length;
+  const sliceAngle = (2*Math.PI)/n;
+
+  const randomSlice = getRandomInt(0, n-1);
+  const extraSpins = getRandomInt(5,8); // full spins
+  // compute center angle of the slice in wheel coordinates (before rotation)
+  const sliceCenter = randomSlice * sliceAngle + sliceAngle/2;
+
+  // pointer is at angle -Math.PI/2 (top). We want sliceCenter to align with pointer.
+  // So we need rotation such that: rotation + sliceCenter = -Math.PI/2 (mod 2pi)
+  // Solve for rotation: rotation = -Math.PI/2 - sliceCenter + fullSpins*2pi
+  const desiredRotation = -Math.PI/2 - sliceCenter + extraSpins * 2 * Math.PI;
+
+  const startRotation = rotation;
+  const delta = desiredRotation - startRotation;
+  const duration = 4800;
+  const startTime = performance.now();
+
+  function animate(t){
+    const elapsed = t - startTime;
+    const progress = Math.min(elapsed / duration, 1);
+    // easeOutCubic
+    const ease = 1 - Math.pow(1 - progress, 3);
+    rotation = startRotation + delta * ease;
+    draw();
+    if(progress < 1){
+      requestAnimationFrame(animate);
+    } else {
+      spinning = false;
+      winner = options[randomSlice];
+      lastWinnerDiv.textContent = `Last winner: ${winner}`;
+      // small delay then show winner and confetti
+      setTimeout(()=> showWinner(winner), 300);
+    }
+  }
+  requestAnimationFrame(animate);
+}
+
+function showWinner(name){
+  winnerNameElem.textContent = name;
+  popup.style.display = 'block';
+  // confetti
+  const duration = 2200;
+  const end = Date.now() + duration;
+  (function frame(){
+    confetti({
+      particleCount: 6,
+      startVelocity: 30,
+      spread: 60,
+      ticks: 50,
+      origin: { x: Math.random(), y: Math.random()*0.2 }
+    });
+    if(Date.now() < end) requestAnimationFrame(frame);
+  })();
+}
+
+// allow clicking wheel to spin
+canvas.addEventListener('click', () => spinToRandom());
+spinBtn.addEventListener('click', () => spinToRandom());
+
+// Reset: allow new entries & unlock spin
+resetBtn.addEventListener('click', () => {
+  if(spinning) return;
+  spunOnce = false;
+  spinBtn.disabled = false;
+  popup.style.display = 'none';
+  lastWinnerDiv.textContent = '';
+  options = parseEntries();
+  rotation = rotation % (2*Math.PI);
+  draw();
+});
+
+// draw initially
+draw();
+</script>
+</body>
+</html>
